@@ -124,10 +124,42 @@ LayerKey LayerKey::fromNumber(u8 num) {
     return { zlayer, spriteSheet, blending };
 }
 
+cocos2d::CCAffineTransform ObjectUtils::getStartTransformOfSprite(GameObject* object, cocos2d::CCSprite* sprite) {
+    float savedRotX = object->getRotationX();
+    float savedRotY = object->getRotationY();
+    float savedScaleX = object->getScaleX();
+    float savedScaleY = object->getScaleY();
+
+    object->setRotationX(object->m_startRotationX);
+    object->setRotationY(object->m_startRotationY);
+    object->setRScaleX(1.0f);
+    object->setRScaleY(1.0f);
+
+    CCAffineTransform transform = sprite->nodeToParentTransform();
+
+    object->setRotationX(savedRotX);
+    object->setRotationY(savedRotY);
+    object->setScaleX(savedScaleX);
+    object->setScaleY(savedScaleY);
+
+    return transform;
+}
+
+bool ObjectUtils::isColorSpriteInsideObject(GameObject* object) {
+    if (!object->m_colorSprite)
+        return false;
+
+    for (CCNode* node = object->m_colorSprite->getParent(); node; node = node->getParent()) {
+        if (node == object)
+            return true;
+    }
+    return false;
+}
+
 void ObjectUtils::unpackObjectIntoSprites(GameObject* object, ReceiveUnpackedSpriteFunc func) {
     CCSprite* colorSprite = object->m_colorSprite;
 
-    bool shouldUnpackColorSprite = colorSprite && colorSprite->getParent() != object;
+    bool shouldUnpackColorSprite = colorSprite && !isColorSpriteInsideObject(object);
     bool isColorSpriteInFront    = object->m_colorZLayerRelated;
 
     auto transform = CCAffineTransformMakeIdentity();
@@ -151,22 +183,7 @@ void ObjectUtils::unpackSpriteRecursively(
     ReceiveUnpackedSpriteFunc func,
     SpriteType type
 ) {
-    float savedRotX = object->getRotationX();
-    float savedRotY = object->getRotationY();
-    float savedScaleX = object->getScaleX();
-    float savedScaleY = object->getScaleY();
-
-    object->setRotationX(object->m_startRotationX);
-    object->setRotationY(object->m_startRotationY);
-    object->setRScaleX(1.0f);
-    object->setRScaleY(1.0f);
-
-    transform = CCAffineTransformConcat(sprite->nodeToParentTransform(), transform);
-    
-    object->setRotationX(savedRotX);
-    object->setRotationY(savedRotY);
-    object->setScaleX(savedScaleX);
-    object->setScaleY(savedScaleY);
+    transform = CCAffineTransformConcat(getStartTransformOfSprite(object, sprite), transform);
 
     bool isSpriteBlack = false;
 

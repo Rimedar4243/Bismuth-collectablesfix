@@ -6,8 +6,56 @@
 #include "math/ConvexList.hpp"
 #include "math/ConvexPolygon.hpp"
 #include "../profiler.hpp"
+#include <Geode/Enums.hpp>
+#include <array>
+#include <cstring>
+#include <optional>
 
 using namespace geode::prelude;
+
+static constexpr usize quadVertexCount = 6;
+
+static const std::array<glm::vec2, quadVertexCount> quadVerticies = {
+    glm::vec2 { 0, 0 },
+    glm::vec2 { 1, 0 },
+    glm::vec2 { 1, 1 },
+    glm::vec2 { 1, 1 },
+    glm::vec2 { 0, 1 },
+    glm::vec2 { 0, 0 }
+};
+
+// Objects with sprites that change while playing
+static bool isObjectAnimated(GameObject* object) {
+    switch (object->m_objectType) {
+    case GameObjectType::SecretCoin:
+    case GameObjectType::UserCoin:
+    case GameObjectType::Collectible:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Objects that can disappear while playing
+static bool isObjectDestroyable(GameObject* object) {
+    return isObjectAnimated(object) || object->m_objectType == GameObjectType::Breakable;
+}
+
+static ObjectVertex createSpriteVertex(const SpriteVertexTransforms& transforms, glm::vec2 pos, u32 spriteIndex) {
+    ObjectVertex vertex;
+
+    vertex.positionOffset = transforms.positionRight * pos.x +
+                            transforms.positionUp    * pos.y +
+                            transforms.positionBottomLeft;
+
+    vertex.texCoord = transforms.texCoordRight * pos.x +
+                      transforms.texCoordUp    * pos.y +
+                      transforms.texCoordBottomLeft;
+
+    vertex.spriteIndex = spriteIndex;
+
+    return vertex;
+}
 
 SpriteVertexTransforms ObjectBatch::getSpriteVertexTransform(
     cocos2d::CCSprite* sprite,
@@ -72,29 +120,16 @@ void ObjectBatch::prepareSpriteMeshWrite(
     if (spriteSheetFilter != (SpriteSheet)-1 && spriteSheet != spriteSheetFilter)
         return;
 
-    currentSpriteVertexTransforms    = getSpriteVertexTransform(sprite, transform, spriteSheet);
-    currentSpriteObjectStartPosition = ccPointToGLM(object->m_startPosition);
+    // Verticies are relative to the start position of the object
+    currentSpriteVertexTransforms = getSpriteVertexTransform(sprite, transform, spriteSheet);
+    currentSpriteVertexTransforms.positionBottomLeft -= ccPointToGLM(object->m_startPosition);
 
     currentSpriteObjectIndex = renderer.getObjectIndex(object);
     currentSpriteVertexIndex = verticies.size();
 }
 
 void ObjectBatch::writeSpriteVertex(glm::vec2 pos) {
-    isize index = verticies.size();
-    verticies.resize(index + 1);
-    ObjectVertex& vertex = verticies[index];
-
-    auto& transforms = currentSpriteVertexTransforms;
-
-    vertex.positionOffset = transforms.positionRight * pos.x +
-                            transforms.positionUp    * pos.y +
-                            transforms.positionBottomLeft - currentSpriteObjectStartPosition;
-    
-    vertex.texCoord = transforms.texCoordRight * pos.x +
-                      transforms.texCoordUp    * pos.y +
-                      transforms.texCoordBottomLeft;
-
-    vertex.spriteIndex = currentSpriteIndex;
+    verticies.push_back(createSpriteVertex(currentSpriteVertexTransforms, pos, currentSpriteIndex));
 }
 
 /*
@@ -144,15 +179,12 @@ void ObjectBatch::addSprite(
     } else {
         ConvexList* spriteMesh = SpriteMeshDictionary::getSpriteMeshForSprite(sprite);
 
-        if (spriteMesh && enableSpriteMeshes) {
+        // Meshes only fit the first frame, so sprites that change frames always use a quad
+        if (spriteMesh && enableSpriteMeshes && !isObjectAnimated(object)) {
             writeSpriteMeshFromConvexList(*spriteMesh);
         } else {
-            writeSpriteVertex({ 0, 0 });
-            writeSpriteVertex({ 1, 0 });
-            writeSpriteVertex({ 1, 1 });
-            writeSpriteVertex({ 1, 1 });
-            writeSpriteVertex({ 0, 1 });
-            writeSpriteVertex({ 0, 0 });
+            for (const auto& pos : quadVerticies)
+                writeSpriteVertex(pos);
 
             // writeSpriteIndex(QUAD_BL);
             // writeSpriteIndex(QUAD_TL);
@@ -174,6 +206,17 @@ void ObjectBatch::addSprite(
 
     ZLayer zLayer = object->getObjectZLayer();
     SpriteSheet spriteSheet = ObjectUtils::getSpritesheetOfObject(object, type);
+
+    if (currentDynamicObject) {
+        currentDynamicObject->sprites.push_back({
+            .sprite = sprite,
+            .spriteSheet = spriteSheet,
+            .inputSprite = inputSprites.back(),
+            .inputSpriteIndex = currentSpriteIndex,
+            .isVisible = true,
+            .transforms = currentSpriteVertexTransforms
+        });
+    }
 
     usedLayerKeys.insert({zLayer, spriteSheet, false});
     usedLayerKeys.insert({zLayer, spriteSheet, true});
@@ -203,6 +246,35 @@ void ObjectBatch::addSpriteWithCustomVanillaMesh(cocos2d::CCSprite* sprite) {
     writeSpriteVertex(ccPointToGLM(bl));
 }
 
+void ObjectBatch::beginDynamicObject(GameObject* object) {
+    auto& dynamicObject = dynamicObjects.emplace_back();
+
+    dynamicObject.object = object;
+    dynamicObject.enhancedObject = typeinfo_cast<EnhancedGameObject*>(object);
+    dynamicObject.effectObject = typeinfo_cast<EffectGameObject*>(object);
+    dynamicObject.groupCombinationIndex = renderer.getGroupManager().getGroupCombinationIndexForObject(object);
+    dynamicObject.isAnimated = isObjectAnimated(object);
+
+    auto addRootSprite = [&](CCSprite* sprite) {
+        auto transform = ObjectUtils::getStartTransformOfSprite(object, sprite);
+        auto anchorPosition = CCPointApplyAffineTransform(sprite->getAnchorPointInPoints(), transform);
+
+        dynamicObject.rootSprites.push_back({
+            .sprite = sprite,
+            .transform = transform,
+            .anchorPosition = ccPointToGLM(anchorPosition) - ccPointToGLM(object->m_startPosition)
+        });
+    };
+
+    addRootSprite(object);
+    if (object->m_glowSprite)
+        addRootSprite(object->m_glowSprite);
+    if (object->m_colorSprite && !ObjectUtils::isColorSpriteInsideObject(object))
+        addRootSprite(object->m_colorSprite);
+
+    currentDynamicObject = &dynamicObject;
+}
+
 void ObjectBatch::writeGameObject(GameObject* object) {
     float originalScaleX = object->getScaleX();
     float originalScaleY = object->getScaleY();
@@ -212,9 +284,14 @@ void ObjectBatch::writeGameObject(GameObject* object) {
         object->setScaleY(object->m_scaleY);
     }
 
+    if (isObjectDestroyable(object))
+        beginDynamicObject(object);
+
     ObjectUtils::unpackObjectIntoSprites(object, [&](const UnpackedSprite& sprite) {
         addSprite(sprite.parentObject, sprite.sprite, sprite.type, sprite.transform);
     });
+
+    currentDynamicObject = nullptr;
 
     object->setScaleX(originalScaleX);
     object->setScaleY(originalScaleY);
@@ -279,6 +356,111 @@ void ObjectBatch::draw(const LayerKey& layer) {
     );
 
     glMemoryBarrier(GL_ALL_BARRIER_BITS);
+}
+
+static std::optional<CCAffineTransform> getDynamicSpriteTransform(const DynamicObject& object, CCSprite* sprite) {
+    CCAffineTransform transform = CCAffineTransformMakeIdentity();
+
+    for (CCNode* node = sprite; node; node = node->getParent()) {
+        for (const auto& root : object.rootSprites) {
+            if (root.sprite != node)
+                continue;
+
+            // The size of the sprite can change between frames, so make
+            // sure that its anchor point always stays at the same place
+            CCAffineTransform rootTransform = root.transform;
+            CCPoint anchor = node->getAnchorPointInPoints();
+
+            rootTransform.tx = root.anchorPosition.x - (rootTransform.a * anchor.x + rootTransform.c * anchor.y);
+            rootTransform.ty = root.anchorPosition.y - (rootTransform.b * anchor.x + rootTransform.d * anchor.y);
+
+            return CCAffineTransformConcat(transform, rootTransform);
+        }
+
+        transform = CCAffineTransformConcat(transform, node->nodeToParentTransform());
+    }
+
+    // The sprite isn't part of the object anymore
+    return std::nullopt;
+}
+
+void ObjectBatch::setDynamicSpriteVisible(DynamicObject::Sprite& sprite, bool visible) {
+    if (sprite.isVisible == visible)
+        return;
+    sprite.isVisible = visible;
+
+    // The culling shader doesn't output any triangles for a sprite with an index count of 0
+    InputSprite inputSprite = sprite.inputSprite;
+    if (!visible)
+        inputSprite.indexCount = 0;
+
+    inputSpriteBuffer->write(&inputSprite, sizeof(InputSprite), sprite.inputSpriteIndex * sizeof(InputSprite));
+}
+
+void ObjectBatch::updateDynamicSpriteFrame(const DynamicObject& object, DynamicObject::Sprite& sprite) {
+    auto transform = getDynamicSpriteTransform(object, sprite.sprite);
+    if (!transform || sprite.sprite->getDontDraw()) {
+        setDynamicSpriteVisible(sprite, false);
+        return;
+    }
+
+    setDynamicSpriteVisible(sprite, true);
+
+    auto transforms = getSpriteVertexTransform(sprite.sprite, *transform, sprite.spriteSheet);
+    if (std::memcmp(&transforms, &sprite.transforms, sizeof(SpriteVertexTransforms)) == 0)
+        return;
+    sprite.transforms = transforms;
+
+    std::array<ObjectVertex, quadVertexCount> quad;
+    for (usize i = 0; i < quad.size(); i++)
+        quad[i] = createSpriteVertex(transforms, quadVerticies[i], sprite.inputSpriteIndex);
+
+    // 'indexStart' is actually the index of the first triangle
+    vertexBuffer->write(quad.data(), sizeof(quad), sprite.inputSprite.indexStart * 3 * sizeof(ObjectVertex));
+}
+
+void ObjectBatch::updateDynamicObjects() {
+    PROFILER_SCOPE("ObjectBatch::updateDynamicObjects");
+
+    auto layer = renderer.getPlayLayer();
+    float totalTime = layer->m_gameState.m_totalTime;
+    float hoverOffset = layer->m_hoverNode ? layer->m_hoverNode->getPositionY() : 0.0f;
+
+    for (auto& dynamicObject : dynamicObjects) {
+        auto object = dynamicObject.object;
+
+        // This gets set when an object is collected or destroyed. It is
+        // unset by the game on a level reset or when loading a checkpoint.
+        if (object->m_isDisabled) {
+            for (auto& sprite : dynamicObject.sprites)
+                setDynamicSpriteVisible(sprite, false);
+            continue;
+        }
+
+        if (!dynamicObject.isAnimated) {
+            for (auto& sprite : dynamicObject.sprites)
+                setDynamicSpriteVisible(sprite, true);
+            continue;
+        }
+
+        if (!renderer.isObjectOnScreen(object, dynamicObject.groupCombinationIndex))
+            continue;
+
+        // This is what PlayLayer::updateVisibility does for every visible object
+        if (dynamicObject.enhancedObject && dynamicObject.enhancedObject->getHasSyncedAnimation())
+            dynamicObject.enhancedObject->updateSyncedAnimation(totalTime, -1);
+
+        if (dynamicObject.effectObject && object->m_objectType == GameObjectType::Collectible)
+            dynamicObject.effectObject->updateInteractiveHover(hoverOffset);
+
+        for (auto& sprite : dynamicObject.sprites) {
+            // This is set while an object waits for an animate trigger
+            if (object->m_isDisabled2)
+                setDynamicSpriteVisible(sprite, false);
+            else
+                updateDynamicSpriteFrame(dynamicObject, sprite);
+        }
+    }
 }
 
 void ObjectBatch::predraw() {

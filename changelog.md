@@ -1,3 +1,8 @@
+## 1.1.2-alpha
+- Fixed coins, items and breakable blocks staying on screen after being collected or destroyed
+- Fixed coins and items not being animated
+- Fixed the pickup animation of coins and items not being visible
+
 ## 1.1.1-alpha
 - Optimized scale trigger logic
 - Fixed lag frames caused by blending changes by predicting them

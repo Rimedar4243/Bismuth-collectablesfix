@@ -476,6 +476,7 @@ void Renderer::draw() {
         prepareColorChannelBuffer();
         groupManager.updateGroupStateBuffer();
 
+        objectBatch.updateDynamicObjects();
         objectBatch.predraw();
     }
 
@@ -713,6 +714,100 @@ void Renderer::setEnabled(bool enabled) {
     }
 
     updateDebugText();
+}
+
+bool Renderer::isObjectOnScreen(GameObject* object, GroupCombinationIndex groupCombinationIndex) {
+    // Slightly more than the threshold in objectCulling.comp
+    constexpr float threshold = 150.0f;
+
+    const auto& state = groupManager.getGroupStates()[groupCombinationIndex];
+
+    glm::vec2 startPosition  = ccPointToGLM(object->m_startPosition);
+    glm::vec2 stateOffset    = state.offset;
+    glm::vec2 cameraPosition = gameState.u_cameraPosition;
+    glm::vec2 cameraRight    = gameState.u_cameraRight;
+    glm::vec2 cameraUp       = gameState.u_cameraUp;
+    glm::vec2 cameraSize     = gameState.u_cameraSize;
+
+    glm::vec2 position = state.positionalTransform * startPosition;
+    glm::vec2 offset   = position + stateOffset - cameraPosition;
+
+    float screenX = glm::dot(cameraRight, offset);
+    float screenY = glm::dot(cameraUp, offset);
+
+    return screenX >= -threshold && screenX <= cameraSize.x + threshold &&
+           screenY >= -threshold && screenY <= cameraSize.y + threshold;
+}
+
+/*
+    With optimizations on, the game never updates the position, color and opacity
+    of the object. The pickup effects are created using these, so they have to be
+    updated here, just like PlayLayer::updateVisibility would have done.
+*/
+void Renderer::prepareObjectForPickupEffects(GameObject* object) {
+    layer->manualUpdateObjectColors(object);
+    object->activateObject();
+    object->setPosition(object->getRealPosition());
+
+    float opacity = groupManager.getGroupStates()[groupManager.getGroupCombinationIndexForObject(object)].opacity;
+
+    i32 colorChannel = object->m_activeMainColorID;
+    if (colorChannel >= 0 && colorChannel < COLOR_CHANNEL_COUNT)
+        opacity *= colorChannelBuffer->u_channelColors[colorChannel].a / 255.0f;
+
+    object->setOpacity((GLubyte)(glm::clamp(opacity, 0.0f, 1.0f) * 255.0f));
+}
+
+CCNode* Renderer::getPickupEffectNode(CCSpriteBatchNode* batchNode) {
+    auto it = pickupEffectNodes.find(batchNode);
+    if (it != pickupEffectNodes.end())
+        return it->second;
+
+    auto node = CCNode::create();
+    layer->m_objectLayer->addChild(node, batchNode->getZOrder());
+    pickupEffectNodes[batchNode] = node;
+    return node;
+}
+
+static void setBlendFuncRecursively(CCNode* node, ccBlendFunc blendFunc) {
+    if (auto sprite = typeinfo_cast<CCSprite*>(node))
+        sprite->setBlendFunc(blendFunc);
+
+    for (auto child : CCArrayExt<CCNode*, false>(node->getChildren()))
+        setBlendFuncRecursively(child, blendFunc);
+}
+
+void Renderer::destroyObjectWithEffects(GameObject* object, const std::function<void()>& destroy) {
+    bool wasActivated = object->m_isActivated;
+    if (!wasActivated)
+        prepareObjectForPickupEffects(object);
+
+    // The game adds the pickup animation to one of its own batch nodes. These are
+    // hidden, so find out what has been added and move it into a visible node.
+    std::vector<std::pair<CCSpriteBatchNode*, u32>> previousChildCounts;
+    for (auto batchNode : vanillaBatchNodes) {
+        if (!batchNode->isVisible())
+            previousChildCounts.push_back({ batchNode, batchNode->getChildrenCount() });
+    }
+
+    destroy();
+
+    for (auto [batchNode, previousChildCount] : previousChildCounts) {
+        std::vector<Ref<CCNode>> effects;
+        for (u32 i = previousChildCount; i < batchNode->getChildrenCount(); i++)
+            effects.push_back((CCNode*)batchNode->getChildren()->objectAtIndex(i));
+
+        for (auto& effect : effects) {
+            int zOrder = effect->getZOrder();
+            // No cleanup, otherwise the animation stops
+            batchNode->removeChild(effect, false);
+            setBlendFuncRecursively(effect, batchNode->getBlendFunc());
+            getPickupEffectNode(batchNode)->addChild(effect, zOrder);
+        }
+    }
+
+    if (!wasActivated)
+        object->deactivateObject(true);
 }
 
 void Renderer::reset() {

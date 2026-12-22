@@ -11,6 +11,8 @@
 #include "DifferenceMode.hpp"
 #include "GroupManager.hpp"
 #include "ObjectBatchNode.hpp"
+#include <functional>
+#include <map>
 #include <unordered_map>
 
 using namespace geode;
@@ -54,6 +56,10 @@ private:
     void predictBlendingStates();
 
     void fetchBlendingStates();
+
+    void prepareObjectForPickupEffects(GameObject* object);
+
+    cocos2d::CCNode* getPickupEffectNode(cocos2d::CCSpriteBatchNode* batchNode);
 
     friend class FinishNode;
     friend class ObjectBatch;
@@ -113,6 +119,17 @@ public:
 
     void setEnabled(bool enabled);
 
+    /*
+        Uses the same position as the culling shader. Only valid while drawing.
+    */
+    bool isObjectOnScreen(GameObject* object, GroupCombinationIndex groupCombinationIndex);
+
+    /*
+        Runs 'destroy', which should make the game destroy the given object, and
+        makes sure that the pickup effects the game creates for it are visible.
+    */
+    void destroyObjectWithEffects(GameObject* object, const std::function<void()>& destroy);
+
     inline GroupManager& getGroupManager() { return groupManager; }
 
     inline const ColorChannelBlendStates& getColorChannelBlendStates() const { return colorChannelsIsBlending; }
@@ -163,6 +180,9 @@ private:
 
     std::set<cocos2d::CCSpriteBatchNode*> vanillaBatchNodes;
     std::vector<ObjectBatchNode*> batchNodes;
+
+    // Visible replacements of the hidden vanilla batch nodes for pickup effects
+    std::map<cocos2d::CCSpriteBatchNode*, cocos2d::CCNode*> pickupEffectNodes;
 
     float fpsUpdateTimer = 0.0f;
 

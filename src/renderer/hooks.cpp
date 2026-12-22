@@ -400,6 +400,18 @@ class $modify(RendererGJBaseGameLayer, GJBaseGameLayer) {
             siphon_processFollowActions();
     }
 
+    void destroyObject(GameObject* object) {
+        auto renderer = Renderer::get();
+        if (!renderer || !renderer->isEnabled()) {
+            GJBaseGameLayer::destroyObject(object);
+            return;
+        }
+
+        renderer->destroyObjectWithEffects(object, [this, object] {
+            GJBaseGameLayer::destroyObject(object);
+        });
+    }
+
     void toggleGroup(int id, bool activate) {
         GJBaseGameLayer::toggleGroup(id, activate);
         auto renderer = Renderer::get();

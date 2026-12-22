@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Geode/binding/EffectGameObject.hpp>
+#include <Geode/binding/EnhancedGameObject.hpp>
 #include <Geode/binding/GameObject.hpp>
 #include <common.hpp>
 #include <Geode/Geode.hpp>
@@ -23,6 +25,45 @@ struct SpriteVertexTransforms {
     glm::vec2 texCoordBottomLeft;
     glm::vec2 texCoordRight;
     glm::vec2 texCoordUp;
+};
+
+/*
+    Sprites are written to the GPU once at the start of the level.
+    That doesn't work for objects that can disappear when touched
+    (coins, items, breakable blocks) or that play an animation (coins,
+    items). These are kept track of so that their sprites can be
+    updated on the GPU whenever they change.
+*/
+struct DynamicObject {
+    // A sprite that isn't a child of another sprite of the object
+    struct RootSprite {
+        cocos2d::CCSprite* sprite;
+        // Translation is unused as it depends on the size of the current frame
+        cocos2d::CCAffineTransform transform;
+        // Where the anchor point is, relative to the object's start position
+        glm::vec2 anchorPosition;
+    };
+
+    struct Sprite {
+        cocos2d::CCSprite* sprite;
+        SpriteSheet spriteSheet;
+        InputSprite inputSprite;
+        u32 inputSpriteIndex;
+        bool isVisible;
+        // The transforms that are currently on the GPU, relative to the object's start position
+        SpriteVertexTransforms transforms;
+    };
+
+    GameObject* object;
+    // These are null if the object isn't of that type
+    EnhancedGameObject* enhancedObject;
+    EffectGameObject* effectObject;
+
+    u32 groupCombinationIndex;
+    bool isAnimated;
+
+    std::vector<RootSprite> rootSprites;
+    std::vector<Sprite> sprites;
 };
 
 class ObjectBatch {
@@ -80,7 +121,20 @@ public:
 
     void predraw();
 
+    /*
+        Hides objects that have been collected or destroyed (and shows them again
+        after a reset) and advances the animation of coins and items.
+    */
+    void updateDynamicObjects();
+
     void prepareCullingComputeShader();
+
+private:
+    void beginDynamicObject(GameObject* object);
+
+    void setDynamicSpriteVisible(DynamicObject::Sprite& sprite, bool visible);
+
+    void updateDynamicSpriteFrame(const DynamicObject& object, DynamicObject::Sprite& sprite);
 
 private:
     Renderer& renderer;
@@ -116,8 +170,11 @@ private:
 
     std::set<LayerKey> usedLayerKeys;
 
+    std::vector<DynamicObject> dynamicObjects;
+    // The dynamic object that is currently being written, null if the current object is static
+    DynamicObject* currentDynamicObject = nullptr;
+
     SpriteVertexTransforms currentSpriteVertexTransforms;
-    glm::vec2 currentSpriteObjectStartPosition;
     u32 currentSpriteVertexIndex;
     u32 currentSpriteObjectIndex;
     u32 currentSpriteIndex;

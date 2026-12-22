@@ -166,6 +166,18 @@ public:
     */
     static void unpackObjectIntoSprites(GameObject* object, ReceiveUnpackedSpriteFunc func);
 
+    /*
+        Returns the transform of a sprite relative to its parent, with the
+        rotation and scale that the object has at the start of the level.
+    */
+    static cocos2d::CCAffineTransform getStartTransformOfSprite(GameObject* object, cocos2d::CCSprite* sprite);
+
+    /*
+        Checks whether the color sprite of the object is somewhere inside the
+        object's own node tree (as opposed to being a separate sprite).
+    */
+    static bool isColorSpriteInsideObject(GameObject* object);
+
 private:
     static void unpackSpriteRecursively(
         GameObject* object,
