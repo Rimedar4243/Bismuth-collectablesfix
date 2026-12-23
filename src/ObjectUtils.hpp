@@ -160,6 +160,15 @@ public:
     }
 
     /*
+        The game uses 'm_isObjectBlack' for objects that keep the color they were
+        created with. That color is black for all of them, except for user coins
+        which are white (or bronze when they aren't verified).
+    */
+    static inline bool hasStaticBaseColor(GameObject* object) {
+        return object->m_isObjectBlack && object->m_objectID == USER_COIN_ID;
+    }
+
+    /*
         This function unpacks GameObject and turns them into
         individual sprites and calls func for every sprite
         in draw order.

@@ -143,6 +143,9 @@ void processSprite(uint preCulledSpriteIndex) {
     if ((objectFlags & OBJECT_FLAG_IS_INVISIBLE_BLOCK) != 0)
         color = calculateInvisibleBlockColorAndOpacity(color);
 
+    if (spriteType == SPRITE_TYPE_BASE && (objectFlags & OBJECT_FLAG_HAS_STATIC_BASE_COLOR) != 0)
+        color.rgb = unpackUnorm4x8(object.staticBaseColor).rgb;
+
     if (spriteType == SPRITE_TYPE_BLACK || spriteType == SPRITE_TYPE_BLACK_CHILD)
         color.rgb = vec3(0, 0, 0);
 

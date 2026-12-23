@@ -1,3 +1,6 @@
+## 1.1.3-alpha
+- Fixed user coins being black
+
 ## 1.1.2-alpha
 - Fixed coins, items and breakable blocks staying on screen after being collected or destroyed
 - Fixed coins and items not being animated

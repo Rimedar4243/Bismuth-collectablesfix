@@ -10,6 +10,7 @@
 #define OBJECT_FLAG_HAS_DETAIL_HSV        (1 << 7)
 #define OBJECT_FLAG_IS_STATIC_OBJECT      (1 << 8)
 #define OBJECT_FLAG_HAS_STATIC_GLOW_COLOR (1 << 9)
+#define OBJECT_FLAG_HAS_STATIC_BASE_COLOR (1 << 10)
 
 /*
     Rendering info of an object that never changes.
@@ -27,6 +28,7 @@ struct ObjectInfo {
     uint detailColorChannelId;
     PackedHSV detailHSV;
     RGBA staticGlowColor;
+    RGBA staticBaseColor;
 
 #ifdef __cplusplus
     auto operator<=>(const ObjectInfo&) const = default;

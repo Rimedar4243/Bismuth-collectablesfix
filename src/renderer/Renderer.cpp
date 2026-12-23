@@ -368,6 +368,8 @@ void Renderer::prepareColorChannelBuffer() {
 
     auto color = colorChannelBuffer->u_channelColors[COLOR_CHANNEL_LBG];
 
+    // Objects without a color channel use channel 0, which is always white in the game
+    colorChannelBuffer->u_channelColors[0] = { 255, 255, 255, 255 };
     colorChannelBuffer->u_channelColors[COLOR_CHANNEL_BLACK] = { 0, 0, 0, 255 };
     colorChannelBufferObject->flush(0, colorChannelBufferObject->getSize());
 }
@@ -453,6 +455,14 @@ ObjectInfo Renderer::generateObjectInfoFromObject(GameObject* object) {
 
         info.flags |= OBJECT_FLAG_HAS_STATIC_GLOW_COLOR;
         info.staticGlowColor = {color.r, color.g, color.b, 255};
+    }
+
+    info.staticBaseColor = {255, 255, 255, 255};
+    if (ObjectUtils::hasStaticBaseColor(object)) {
+        auto color = object->getColor();
+
+        info.flags |= OBJECT_FLAG_HAS_STATIC_BASE_COLOR;
+        info.staticBaseColor = {color.r, color.g, color.b, 255};
     }
 
     if (object->m_isInvisibleBlock) info.flags |= OBJECT_FLAG_IS_INVISIBLE_BLOCK;

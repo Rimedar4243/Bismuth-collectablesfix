@@ -193,7 +193,7 @@ void ObjectUtils::unpackSpriteRecursively(
     auto parentType = type;
 
     if (sprite == object) {
-        if (object->m_isObjectBlack)
+        if (object->m_isObjectBlack && !hasStaticBaseColor(object))
             parentType = SpriteType::BLACK;
     } else if (type == SpriteType::BASE && object->m_isColorSpriteBlack && sprite->getTag() != 997)
         parentType = SpriteType::BLACK_CHILD;
