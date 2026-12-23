@@ -56,4 +56,8 @@ void decomp_PlayLayer::optimized_updateVisibility(float dt) {
         }
         updateDebugDraw();
     }
+
+    // This gets increased by updateParticles and no new particles are created if it's too high
+    m_particleCount = 0;
+    updateParticles(dt);
 }

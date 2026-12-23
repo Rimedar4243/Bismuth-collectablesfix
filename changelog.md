@@ -1,3 +1,7 @@
+## 1.1.4-alpha
+- Fixed missing particles of portals, pads, orbs and coins
+- Fixed missing flash when touching portals, pads and orbs
+
 ## 1.1.3-alpha
 - Fixed user coins being black
 

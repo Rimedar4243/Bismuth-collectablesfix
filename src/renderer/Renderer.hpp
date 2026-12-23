@@ -57,9 +57,17 @@ private:
 
     void fetchBlendingStates();
 
-    void prepareObjectForPickupEffects(GameObject* object);
+    float getObjectOpacity(GameObject* object, GroupCombinationIndex groupCombinationIndex);
 
-    cocos2d::CCNode* getPickupEffectNode(cocos2d::CCSpriteBatchNode* batchNode);
+    void updateObjectForEffects(GameObject* object);
+
+    cocos2d::CCNode* getEffectNode(cocos2d::CCSpriteBatchNode* batchNode);
+
+    void runAndShowEffects(const std::function<void()>& action);
+
+    void addParticleObjects(const std::vector<GameObject*>& objects);
+
+    void updateObjectParticles();
 
     friend class FinishNode;
     friend class ObjectBatch;
@@ -120,7 +128,7 @@ public:
     void setEnabled(bool enabled);
 
     /*
-        Uses the same position as the culling shader. Only valid while drawing.
+        Uses the same position as the culling shader and the camera of the last drawn frame.
     */
     bool isObjectOnScreen(GameObject* object, GroupCombinationIndex groupCombinationIndex);
 
@@ -129,6 +137,11 @@ public:
         makes sure that the pickup effects the game creates for it are visible.
     */
     void destroyObjectWithEffects(GameObject* object, const std::function<void()>& destroy);
+
+    /*
+        Same as above, but for the flash of portals, pads and orbs when they are touched.
+    */
+    void playShineEffect(GameObject* object, const std::function<void()>& play);
 
     inline GroupManager& getGroupManager() { return groupManager; }
 
@@ -181,8 +194,19 @@ private:
     std::set<cocos2d::CCSpriteBatchNode*> vanillaBatchNodes;
     std::vector<ObjectBatchNode*> batchNodes;
 
-    // Visible replacements of the hidden vanilla batch nodes for pickup effects
-    std::map<cocos2d::CCSpriteBatchNode*, cocos2d::CCNode*> pickupEffectNodes;
+    // Visible replacements of the hidden vanilla batch nodes for effects
+    std::map<cocos2d::CCSpriteBatchNode*, cocos2d::CCNode*> effectNodes;
+
+    struct ParticleObject {
+        GameObject* object;
+        GroupCombinationIndex groupCombinationIndex;
+    };
+
+    // Portals, pads, orbs, etc. that emit particles
+    std::vector<ParticleObject> particleObjects;
+
+    // Whether the camera in gameState is valid
+    bool isCameraPrepared = false;
 
     float fpsUpdateTimer = 0.0f;
 

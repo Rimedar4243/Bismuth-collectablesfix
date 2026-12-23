@@ -530,6 +530,21 @@ class $modify(MyLevelEditorLayer, LevelEditorLayer) {
     }
 };
 
+#include <Geode/modify/GameObject.hpp>
+class $modify(RendererGameObject, GameObject) {
+    void playShineEffect() {
+        auto renderer = Renderer::get();
+        if (!renderer || !renderer->isEnabled()) {
+            GameObject::playShineEffect();
+            return;
+        }
+
+        renderer->playShineEffect(this, [this] {
+            GameObject::playShineEffect();
+        });
+    }
+};
+
 #include <Geode/modify/EnhancedGameObject.hpp>
 class $modify(MyEnhancedGameObject, EnhancedGameObject) {
     void updateRotateAction(float dt) {

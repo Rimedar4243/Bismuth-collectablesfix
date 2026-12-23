@@ -233,6 +233,9 @@ bool Renderer::init(PlayLayer* layer, CCArray* levelObjects) {
 
     generateBatchNodes();
 
+    if (useOptimizations())
+        addParticleObjects(objects);
+
     setZOrder(-99999);
     setEnabled(true);
 
@@ -345,6 +348,7 @@ void Renderer::prepareShaderUniforms() {
         gameState.u_audioScale = audioScale;
 
     gameStateBuffer->write(&gameState, sizeof(gameState));
+    isCameraPrepared = true;
 }
 
 void Renderer::prepareColorChannelBuffer() {
@@ -646,6 +650,8 @@ void Renderer::fetchBlendingStates() {
 void Renderer::update(float dt) {
     gameTimer += dt;
 
+    updateObjectParticles();
+
     if (debugText->isVisible())
         updateDebugText();
 
@@ -749,33 +755,83 @@ bool Renderer::isObjectOnScreen(GameObject* object, GroupCombinationIndex groupC
            screenY >= -threshold && screenY <= cameraSize.y + threshold;
 }
 
-/*
-    With optimizations on, the game never updates the position, color and opacity
-    of the object. The pickup effects are created using these, so they have to be
-    updated here, just like PlayLayer::updateVisibility would have done.
-*/
-void Renderer::prepareObjectForPickupEffects(GameObject* object) {
-    layer->manualUpdateObjectColors(object);
-    object->activateObject();
-    object->setPosition(object->getRealPosition());
-
-    float opacity = groupManager.getGroupStates()[groupManager.getGroupCombinationIndexForObject(object)].opacity;
+float Renderer::getObjectOpacity(GameObject* object, GroupCombinationIndex groupCombinationIndex) {
+    float opacity = groupManager.getGroupStates()[groupCombinationIndex].opacity;
 
     i32 colorChannel = object->m_activeMainColorID;
     if (colorChannel >= 0 && colorChannel < COLOR_CHANNEL_COUNT)
         opacity *= colorChannelBuffer->u_channelColors[colorChannel].a / 255.0f;
 
-    object->setOpacity((GLubyte)(glm::clamp(opacity, 0.0f, 1.0f) * 255.0f));
+    return glm::clamp(opacity, 0.0f, 1.0f);
 }
 
-CCNode* Renderer::getPickupEffectNode(CCSpriteBatchNode* batchNode) {
-    auto it = pickupEffectNodes.find(batchNode);
-    if (it != pickupEffectNodes.end())
+/*
+    With optimizations on, the game never updates the position, color and opacity
+    of the object. The effects of the object are created using these, so they have to
+    be updated here, just like PlayLayer::updateVisibility would have done.
+*/
+void Renderer::updateObjectForEffects(GameObject* object) {
+    layer->manualUpdateObjectColors(object);
+    object->setPosition(object->getRealPosition());
+
+    float opacity = getObjectOpacity(object, groupManager.getGroupCombinationIndexForObject(object));
+    object->setOpacity((GLubyte)(opacity * 255.0f));
+}
+
+void Renderer::addParticleObjects(const std::vector<GameObject*>& objects) {
+    for (auto object : objects) {
+        // The position of decoration objects isn't kept up to date by the game
+        if (!object->m_hasParticles || object->m_objectType == GameObjectType::Decoration)
+            continue;
+
+        // The game only claims particles for an object when its visibility changes
+        if (object->isVisible())
+            object->setVisible(false);
+
+        particleObjects.push_back({
+            .object = object,
+            .groupCombinationIndex = groupManager.getGroupCombinationIndexForObject(object)
+        });
+    }
+}
+
+/*
+    The visibility of the objects themselves doesn't matter, because they're drawn by
+    the renderer. It does make the game show and hide the particles of the object.
+*/
+void Renderer::updateObjectParticles() {
+    if (!useOptimizations() || !isCameraPrepared)
+        return;
+
+    for (auto [object, groupCombinationIndex] : particleObjects) {
+        if (object->m_isDisabled || !isObjectOnScreen(object, groupCombinationIndex)) {
+            if (object->isVisible())
+                object->setVisible(false);
+            continue;
+        }
+
+        CCPoint position = object->getRealPosition();
+        if (object->getPosition() != position)
+            object->setPosition(position);
+
+        if (!object->isVisible()) {
+            // Some particles copy the color of the object when they get claimed
+            layer->manualUpdateObjectColors(object);
+            object->setVisible(true);
+        }
+
+        object->updateParticleOpacity((GLubyte)(getObjectOpacity(object, groupCombinationIndex) * 255.0f));
+    }
+}
+
+CCNode* Renderer::getEffectNode(CCSpriteBatchNode* batchNode) {
+    auto it = effectNodes.find(batchNode);
+    if (it != effectNodes.end())
         return it->second;
 
     auto node = CCNode::create();
     layer->m_objectLayer->addChild(node, batchNode->getZOrder());
-    pickupEffectNodes[batchNode] = node;
+    effectNodes[batchNode] = node;
     return node;
 }
 
@@ -787,20 +843,16 @@ static void setBlendFuncRecursively(CCNode* node, ccBlendFunc blendFunc) {
         setBlendFuncRecursively(child, blendFunc);
 }
 
-void Renderer::destroyObjectWithEffects(GameObject* object, const std::function<void()>& destroy) {
-    bool wasActivated = object->m_isActivated;
-    if (!wasActivated)
-        prepareObjectForPickupEffects(object);
-
-    // The game adds the pickup animation to one of its own batch nodes. These are
-    // hidden, so find out what has been added and move it into a visible node.
+void Renderer::runAndShowEffects(const std::function<void()>& action) {
+    // The game adds effects to one of its own batch nodes. These are hidden,
+    // so find out what has been added and move it into a visible node.
     std::vector<std::pair<CCSpriteBatchNode*, u32>> previousChildCounts;
     for (auto batchNode : vanillaBatchNodes) {
         if (!batchNode->isVisible())
             previousChildCounts.push_back({ batchNode, batchNode->getChildrenCount() });
     }
 
-    destroy();
+    action();
 
     for (auto [batchNode, previousChildCount] : previousChildCounts) {
         std::vector<Ref<CCNode>> effects;
@@ -812,12 +864,35 @@ void Renderer::destroyObjectWithEffects(GameObject* object, const std::function<
             // No cleanup, otherwise the animation stops
             batchNode->removeChild(effect, false);
             setBlendFuncRecursively(effect, batchNode->getBlendFunc());
-            getPickupEffectNode(batchNode)->addChild(effect, zOrder);
+            getEffectNode(batchNode)->addChild(effect, zOrder);
         }
     }
+}
 
-    if (!wasActivated)
-        object->deactivateObject(true);
+void Renderer::destroyObjectWithEffects(GameObject* object, const std::function<void()>& destroy) {
+    if (object->m_isActivated) {
+        runAndShowEffects(destroy);
+        return;
+    }
+
+    updateObjectForEffects(object);
+    object->activateObject();
+    runAndShowEffects(destroy);
+    object->deactivateObject(true);
+}
+
+void Renderer::playShineEffect(GameObject* object, const std::function<void()>& play) {
+    if (object->getParent()) {
+        runAndShowEffects(play);
+        return;
+    }
+
+    // The game skips the effect if the object doesn't have a parent. Don't
+    // activate the object, because that would restart its particles.
+    updateObjectForEffects(object);
+    object->addMainSpriteToParent(false);
+    runAndShowEffects(play);
+    object->removeFromParentAndCleanup(false);
 }
 
 void Renderer::reset() {
